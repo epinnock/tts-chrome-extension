@@ -7,7 +7,8 @@
     "activeTab",
     "storage",
     "contextMenus",
-    "offscreen"
+    "offscreen",
+    "scripting"
   ],
   "host_permissions": [
     "https://api.openai.com/*"

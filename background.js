@@ -124,22 +124,55 @@ const ensureOffscreenDocument = async () => {
   });
 };
 
+// If the content script isn't present (common right after installing/unpacked load),
+// inject it and retry.
+const ensureContentScript = async (tabId) => {
+  if (!chrome.scripting?.executeScript) {
+    throw new Error('chrome.scripting.executeScript is not available');
+  }
+
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ['lib/lame.min.js', 'content.js'],
+  });
+};
+
 // Send message to content script and handle potential errors
 const sendMessageToContentScript = async (tabId, message) => {
-  return new Promise((resolve, reject) => {
-    chrome.tabs.sendMessage(tabId, message, (response) => {
-      if (chrome.runtime.lastError) {
-        logError('Error sending message:', chrome.runtime.lastError);
-        reject(new Error(chrome.runtime.lastError.message));
-      } else if (response && response.success === false) {
-        logError('Error response from content script:', response.error);
-        reject(new Error(response.error));
-      } else {
-        log('Message sent successfully');
+  const trySend = () =>
+    new Promise((resolve, reject) => {
+      chrome.tabs.sendMessage(tabId, message, (response) => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+          return;
+        }
+        if (response && response.success === false) {
+          reject(new Error(response.error));
+          return;
+        }
         resolve(response);
-      }
+      });
     });
-  });
+
+  try {
+    const res = await trySend();
+    log('Message sent successfully');
+    return res;
+  } catch (err) {
+    const msg = err?.message ?? String(err);
+    // The common case: the tab was opened before the extension was loaded, so
+    // no content script is injected until reload. We auto-inject and retry.
+    if (msg.includes('Receiving end does not exist')) {
+      logError('Content script missing; injecting and retrying.');
+      await ensureContentScript(tabId);
+      const res = await trySend();
+      log('Message sent successfully (after inject)');
+      return res;
+    }
+
+    logError('Error sending message:', msg);
+    throw err;
+  }
 };
 
 // Retrieve selected text from content script

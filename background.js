@@ -124,6 +124,18 @@ const ensureOffscreenDocument = async () => {
   });
 };
 
+const getOffscreenWebgpuStatus = async () => {
+  return new Promise((resolve, reject) => {
+    chrome.runtime.sendMessage({ action: 'pingWebgpu' }, (response) => {
+      if (chrome.runtime.lastError) {
+        reject(new Error(chrome.runtime.lastError.message));
+        return;
+      }
+      resolve(response);
+    });
+  });
+};
+
 // If the content script isn't present (common right after installing/unpacked load),
 // inject it and retry.
 const ensureContentScript = async (tabId) => {
@@ -194,9 +206,14 @@ const handleContextMenuClick = async (info, tab) => {
       // Show loading indicator
       await sendMessageToContentScript(tab.id, { action: 'showLoading' });
 
-      // Spike: create offscreen document so it can report WebGPU status.
-      // (Offscreen document will message back with action=offscreenWebgpuStatus)
+      // Spike: create offscreen document and query its WebGPU support deterministically.
       await ensureOffscreenDocument();
+      try {
+        const ping = await getOffscreenWebgpuStatus();
+        log('Offscreen WebGPU status (ping):', ping);
+      } catch (e) {
+        logError('Failed to ping offscreen WebGPU status:', e);
+      }
 
       const selectedText = await getSelectedText(tab.id);
       if (selectedText) {

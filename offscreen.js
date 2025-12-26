@@ -26,6 +26,7 @@ async function detectWebGPUAsync() {
   }
 }
 
+// Push a status message once on load (useful for manual inspection).
 (async () => {
   const result = await detectWebGPUAsync();
   chrome.runtime.sendMessage({
@@ -33,3 +34,14 @@ async function detectWebGPUAsync() {
     result,
   });
 })();
+
+// Allow the service worker to request status deterministically.
+chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+  if (request?.action !== 'pingWebgpu') return;
+
+  detectWebGPUAsync().then((result) => {
+    sendResponse({ ok: true, result });
+  });
+
+  return true;
+});

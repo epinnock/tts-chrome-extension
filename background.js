@@ -10,7 +10,8 @@ const TTS_PLUGIN = {
   CONTEXT_MENU_RESTORE_TITLE: 'Restore TTS Player',
   API_ENDPOINT: 'https://api.openai.com/v1/audio/speech',
   TTS_MODEL: 'tts-1',
-  DEFAULT_VOICE: 'alloy'
+  DEFAULT_VOICE: 'alloy',
+  OFFSCREEN_URL: 'offscreen.html'
 };
 
 // Utility functions for logging
@@ -106,6 +107,23 @@ const fetchAudioFromOpenAI = async (text, apiKey, voice) => {
   }
 };
 
+// Ensure an Offscreen Document exists (required to run WebGPU/WASM in MV3).
+const ensureOffscreenDocument = async () => {
+  if (!chrome.offscreen) {
+    throw new Error('chrome.offscreen API not available (Chrome version/policy)');
+  }
+
+  // If one already exists, do nothing.
+  const existing = await chrome.offscreen.hasDocument?.();
+  if (existing) return;
+
+  await chrome.offscreen.createDocument({
+    url: TTS_PLUGIN.OFFSCREEN_URL,
+    reasons: ['BLOBS'],
+    justification: 'Run local WebGPU/WASM-based TTS inference and return audio bytes.',
+  });
+};
+
 // Send message to content script and handle potential errors
 const sendMessageToContentScript = async (tabId, message) => {
   return new Promise((resolve, reject) => {
@@ -143,12 +161,23 @@ const handleContextMenuClick = async (info, tab) => {
       // Show loading indicator
       await sendMessageToContentScript(tab.id, { action: 'showLoading' });
 
+      // Spike: create offscreen document so it can report WebGPU status.
+      // (Offscreen document will message back with action=offscreenWebgpuStatus)
+      await ensureOffscreenDocument();
+
       const selectedText = await getSelectedText(tab.id);
       if (selectedText) {
         const settings = await getSettings();
         if (settings.apiKey) {
-          const audioData = await fetchAudioFromOpenAI(selectedText, settings.apiKey, settings.voice);
-          await sendMessageToContentScript(tab.id, { action: 'playAudioData', audioData: Array.from(new Uint8Array(audioData)) });
+          const audioData = await fetchAudioFromOpenAI(
+            selectedText,
+            settings.apiKey,
+            settings.voice,
+          );
+          await sendMessageToContentScript(tab.id, {
+            action: 'playAudioData',
+            audioData: Array.from(new Uint8Array(audioData)),
+          });
         } else {
           throw new Error('API key not found. Please configure it in the settings.');
         }
@@ -185,6 +214,10 @@ const init = () => {
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action === 'logError') {
       logError('Error from content script:', request.error);
+    }
+
+    if (request.action === 'offscreenWebgpuStatus') {
+      log('Offscreen WebGPU status:', request.result);
     }
   });
 
